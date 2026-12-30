@@ -200,7 +200,8 @@ def _decode_repo(row) -> dict:
     return repo
 
 def get_repositories(limit=None, use_case=None, impl_type=None):
-    """Fetches cached repositories by stars, optionally filtered. limit=None returns all matches."""
+    """Fetches cached repositories by stars, optionally filtered. limit=None returns all matches.
+    Leaves out readme_preview, which is most of the database: use get_repository_by_fullname for it."""
     conditions, params = [], []
     if use_case:
         conditions.append("lower(use_case) = lower(?)")
@@ -211,7 +212,9 @@ def get_repositories(limit=None, use_case=None, impl_type=None):
     where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute(f"SELECT * FROM repositories {where} ORDER BY stars DESC LIMIT ?",
+    columns = ", ".join(row["name"] for row in cursor.execute("PRAGMA table_info(repositories)")
+                        if row["name"] != "readme_preview")
+    cursor.execute(f"SELECT {columns} FROM repositories {where} ORDER BY stars DESC LIMIT ?",
                    (*params, -1 if limit is None else limit))
     repos = [_decode_repo(row) for row in cursor.fetchall()]
     conn.close()

@@ -45,6 +45,7 @@ class TestCatalogQueries(unittest.TestCase):
         cache.save_repositories(repos)
         self.assertEqual(len(cache.get_repositories()), 256)
         self.assertEqual(len(cache.get_repositories(limit=10)), 10)
+        self.assertNotIn("readme_preview", cache.get_repositories(limit=1)[0])  # slow to load, and lists don't show it
         self.assertEqual(len(cache.get_repositories(use_case="security")), 6)
         self.assertEqual([r["full_name"] for r in cache.get_repositories(use_case="Security", impl_type="MCP Servers")],
                          ["acme/repo2000"])
