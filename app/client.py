@@ -704,6 +704,19 @@ class GitHubProvider(Provider):
             logger.error(f"Failed to fetch readme for {full_name}: {e}")
         return None
 
+    async def fetch_claude_plugins(self, full_name: str) -> List[Dict[str, Any]] | None:
+        """Returns the Claude Code plugins a repository offers ([] if none), or None if GitHub couldn't be reached."""
+        from app.claude_plugins import parse_marketplace
+        url = f"https://raw.githubusercontent.com/{full_name}/HEAD/.claude-plugin/marketplace.json"
+        try:
+            response = await self.client.get(url)
+        except Exception as e:
+            logger.warning(f"Plugin lookup for {full_name} failed: {e}")
+            return None
+        if response.status_code == 404:
+            return []
+        return parse_marketplace(response.text) if response.status_code == 200 else None
+
     async def search(self, query: str) -> List[Dict[str, Any]]:
         """Performs remote search on GitHub using httpx params dict for correct encoding."""
         items = await self._github_search(f"{query} in:name,description", per_page=30)
