@@ -406,6 +406,7 @@ class OpenHubApp(App):
 
     async def run_quality_scorer_worker(self) -> None:
         """Background loop calculating quality scores and classifications asynchronously."""
+        redraw = False  # Once per run of scoring: a redraw interrupts whoever is reading the list
         while True:
             await asyncio.sleep(2.0)
             try:
@@ -422,6 +423,9 @@ class OpenHubApp(App):
                 conn.close()
 
                 if not unscored:
+                    if redraw:
+                        redraw = False
+                        self.refresh_active_views()
                     continue
 
                 backoff = False
@@ -454,12 +458,14 @@ class OpenHubApp(App):
                     ))
                     conn.commit()
                     conn.close()
+                    redraw = True
                     
                     await asyncio.sleep(0.5)  # Throttling
                 
-                # Refresh UI
-                self.refresh_active_views()
                 if backoff:
+                    if redraw:
+                        redraw = False
+                        self.refresh_active_views()
                     await asyncio.sleep(60)
 
             except Exception as e:
