@@ -163,6 +163,12 @@ class OpenHubApp(App):
         color: #c0caf5;
     }
 
+    #install-choices ListItem {
+        border: none;
+        margin-bottom: 0;
+        padding: 0 1 1 1;
+    }
+
     /* Header visual titles */
     .view-title {
         text-style: bold;

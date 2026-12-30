@@ -5,35 +5,36 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Label, ListItem, ListView, Static
 
 
-class PluginInstallScreen(ModalScreen[str]):
-    """Lets the user pick which plugin of a Claude Code marketplace repo to install."""
+class PickInstallScreen(ModalScreen[dict]):
+    """Lets the user pick which of a repo's plugins or skills ({name, description}) to install."""
 
     BINDINGS = [("escape", "cancel", "Cancel")]
 
-    def __init__(self, repo_slug: str, plugins: list[dict]) -> None:
+    def __init__(self, kind: str, repo_slug: str, items: list[dict]) -> None:
         super().__init__()
+        self.kind = kind
         self.repo_slug = repo_slug
-        self.plugins = plugins
+        self.items = items
 
     def compose(self) -> ComposeResult:
         with Vertical(id="spotlight-dialog"):
-            yield Label("Install Claude Code Plugin", id="confirm-title")
+            yield Label(f"Install {self.kind}", id="confirm-title")
             yield Static(f"[bold #7aa2f7]Source:[/] {escape(self.repo_slug)}\n"
-                         "[bold #e0af68]Plugins can run code on your computer. Only install ones you trust.[/]\n"
-                         "Enter: install the selected plugin  •  Esc: cancel", id="confirm-body")
-            with ListView(id="plugin-choices"):
-                for plugin in self.plugins:
-                    yield ListItem(Static(f"{plugin['name']}\n{plugin['description']}", markup=False))
+                         "[bold #e0af68]It can make your AI agent run code on your computer. Only install what you trust.[/]\n"
+                         "Enter: install the selected one  •  Esc: cancel", id="confirm-body")
+            with ListView(id="install-choices"):
+                for item in self.items:
+                    yield ListItem(Static(f"{item['name']}\n{item['description']}", markup=False))
 
     def on_mount(self) -> None:
-        self.query_one("#plugin-choices", ListView).focus()
+        self.query_one("#install-choices", ListView).focus()
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
         event.stop()
-        self.dismiss(self.plugins[event.list_view.index]["name"])
+        self.dismiss(self.items[event.list_view.index])
 
     def action_cancel(self) -> None:
-        self.dismiss("")
+        self.dismiss(None)
 
 
 class PluginManageScreen(ModalScreen[str]):

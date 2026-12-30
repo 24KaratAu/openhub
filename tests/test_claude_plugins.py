@@ -18,7 +18,7 @@ from textual.widgets import ListView, Static
 from app import cache, claude_plugins
 from app.client import GitHubProvider
 from app.main import OpenHubApp
-from app.screens import PluginInstallScreen, PluginManageScreen, RepoDetailsScreen
+from app.screens import PickInstallScreen, PluginManageScreen, RepoDetailsScreen
 
 CALLS = os.path.join(SANDBOX, "calls.jsonl")
 DEMO = {"id": "demo@acme", "version": "1.0.0", "scope": "user", "enabled": True, "installedAt": "2026-12-30T00:00:00Z"}
@@ -71,8 +71,8 @@ class TestClaudePlugins(FakeClaudeCase):
             self.assertEqual(asyncio.run(claude_plugins.list_plugins()), [])
 
     def test_marketplace_rejects_names_that_look_like_options(self):
-        text = json.dumps({"plugins": [{"name": "good", "description": None}, {"name": "--config"}, {"name": "a b"}]})
-        self.assertEqual(claude_plugins.parse_marketplace(text), [{"name": "good", "description": ""}])
+        text = json.dumps({"name": "acme", "plugins": [{"name": "good", "description": None}, {"name": "--config"}, {"name": "a b"}]})
+        self.assertEqual(claude_plugins.parse_marketplace(text), [{"id": "good@acme", "name": "good", "description": ""}])
         for broken in ("not json", "[]", '{"plugins": [{}]}', '{"plugins": [{"name": 1}]}'):
             self.assertEqual(claude_plugins.parse_marketplace(broken), [])
 
@@ -110,8 +110,8 @@ class TestClaudePlugins(FakeClaudeCase):
         self.assertEqual(lookup(lambda r: httpx.Response(404)), [])
         self.assertIsNone(lookup(lambda r: httpx.Response(500)))
         self.assertIsNone(lookup(offline))
-        self.assertEqual(lookup(lambda r: httpx.Response(200, json={"plugins": [{"name": "demo"}]})),
-                         [{"name": "demo", "description": ""}])
+        self.assertEqual(lookup(lambda r: httpx.Response(200, json={"name": "acme", "plugins": [{"name": "demo"}]})),
+                         [{"id": "demo@acme", "name": "demo", "description": ""}])
 
 
 class TestPluginScreens(FakeClaudeCase):
@@ -163,7 +163,9 @@ class TestPluginScreens(FakeClaudeCase):
     def test_details_screen_installs_plugin_repo(self):
         repo = {"id": 1, "name": "repo", "owner": "acme", "full_name": "acme/repo", "description": "",
                 "html_url": "", "stars": 1}
-        offered = [{"name": "demo", "description": "Odd [/] text"}]
+        # The fake CLI reports demo@acme as installed, so only the other one may be offered
+        offered = [{"id": "demo@acme", "name": "demo", "description": ""},
+                   {"id": "extra@acme", "name": "extra", "description": "Odd [/] text"}]
 
         async def steps(app, pilot):
             cache.save_repositories([repo])
@@ -171,11 +173,73 @@ class TestPluginScreens(FakeClaudeCase):
                 app.push_screen(RepoDetailsScreen("acme/repo"))
                 await self.wait_for(pilot, lambda: getattr(app.screen, "repo", None))
                 await pilot.press("enter")
-                await self.wait_for(pilot, lambda: isinstance(app.screen, PluginInstallScreen))
+                await self.wait_for(pilot, lambda: isinstance(app.screen, PickInstallScreen))
                 await pilot.pause()
                 await pilot.press("enter")
                 await self.wait_for(pilot, lambda: any("install" in c[0] for c in calls()))
-            self.assertIn(["plugin", "install", "demo", "--marketplace", "acme/repo"], [c[0] for c in calls()])
+            self.assertIn(["plugin", "install", "extra", "--marketplace", "acme/repo"], [c[0] for c in calls()])
+        self.run_app(steps)
+
+    def test_install_is_hidden_when_the_plugin_is_installed(self):
+        repo = {"id": 1, "name": "repo", "owner": "acme", "full_name": "acme/repo", "description": "",
+                "html_url": "", "stars": 1}
+        offered = [{"id": "demo@acme", "name": "demo", "description": ""}]
+
+        async def steps(app, pilot):
+            cache.save_repositories([repo])
+            with mock.patch.object(GitHubProvider, "fetch_claude_plugins", lambda *a: asyncio.sleep(0, offered)):
+                app.push_screen(RepoDetailsScreen("acme/repo"))
+                await self.wait_for(pilot, lambda: getattr(app.screen, "repo", None)
+                                    and not app.screen.query_one("#btn-install").display)
+                await pilot.press("enter")
+                await pilot.pause(0.3)
+                self.assertIsInstance(app.screen, RepoDetailsScreen)
+        self.run_app(steps)
+
+    def test_details_screen_installs_two_skills_from_one_repo(self):
+        repo = {"id": 2, "name": "skills", "owner": "acme", "full_name": "acme/skills", "description": "",
+                "html_url": "", "stars": 1}
+
+        async def fake_install(skill, repo_slug):
+            path = os.path.join(SANDBOX, ".claude", "skills", skill["name"])
+            os.makedirs(path)
+            with open(os.path.join(path, "SKILL.md"), "w") as f:
+                f.write(f"---\nname: {skill['name']}\nrepository: https://github.com/{repo_slug}\n---\n")
+            yield "[SUCCESS]"
+
+        async def steps(app, pilot):
+            cache.save_repositories([repo])
+            offered = lambda *a: asyncio.sleep(0, [{"name": "one", "path": "one"}, {"name": "two", "path": "two"}])
+            with mock.patch.object(GitHubProvider, "fetch_claude_plugins", lambda *a: asyncio.sleep(0, [])), \
+                 mock.patch.object(GitHubProvider, "fetch_skills", offered), \
+                 mock.patch("app.local_skills.install_skill", fake_install):
+                app.push_screen(RepoDetailsScreen("acme/skills"))
+                await self.wait_for(pilot, lambda: getattr(app.screen, "repo", None))
+                for name in ("one", "two"):
+                    self.assertTrue(app.screen.query_one("#btn-install").display)
+                    await pilot.press("enter")
+                    await self.wait_for(pilot, lambda: isinstance(app.screen, PickInstallScreen))
+                    await pilot.pause()
+                    self.assertEqual(app.screen.items[0]["name"], name)
+                    await pilot.press("enter")
+                    await self.wait_for(pilot, lambda: app.screen.query("#btn-dismiss")
+                                        and not app.screen.query_one("#btn-dismiss").disabled)
+                    self.assertTrue(os.path.exists(os.path.join(SANDBOX, ".claude", "skills", name, "SKILL.md")))
+                    app.screen.dismiss()
+                    await self.wait_for(pilot, lambda: isinstance(app.screen, RepoDetailsScreen))
+                await self.wait_for(pilot, lambda: not app.screen.query_one("#btn-install").display)
+
+            # Reopened, with the repo now also offering a plugin: still nothing to install
+            app.pop_screen()
+            plugin = [{"id": "one@other", "name": "one", "description": ""}]
+            with mock.patch.object(GitHubProvider, "fetch_claude_plugins", lambda *a: asyncio.sleep(0, plugin)), \
+                 mock.patch.object(GitHubProvider, "fetch_skills", offered):
+                app.push_screen(RepoDetailsScreen("acme/skills"))
+                await self.wait_for(pilot, lambda: getattr(app.screen, "skills", None)
+                                    and not app.screen.query_one("#btn-install").display)
+                await pilot.press("enter")
+                await pilot.pause(0.3)
+                self.assertIsInstance(app.screen, RepoDetailsScreen)
         self.run_app(steps)
 
 

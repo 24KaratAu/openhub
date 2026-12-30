@@ -226,7 +226,9 @@ class RepoDetailsScreen(Screen):
         self.installed = None
         self._update_check_started = False
         self._repo_fetch_failed = False
-        self.claude_plugins = None  # plugins this repo offers; None until looked up
+        # What this repo offers; None until looked up
+        self.claude_plugins = None
+        self.skills = None
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -252,7 +254,7 @@ class RepoDetailsScreen(Screen):
 
         can_update = bool(self.installed and self.installed.get("repo_slug"))
         self.query_one("#btn-update", Button).display = can_update
-        self.query_one("#btn-install", Button).display = self.installed is None
+        self.show_install_buttons()
 
         if not self.repo:
             self.show_local_details(repo_slug)
@@ -266,6 +268,8 @@ class RepoDetailsScreen(Screen):
         self.render_repo_meta()
         if self.claude_plugins is None and not self.installed:
             asyncio.create_task(self.load_claude_plugins())
+        elif self.installed and self.skills is None and "/" in self.repo_fullname:
+            asyncio.create_task(self.load_skills())
 
         # Load Readme markdown
         readme_content = self.repo.get("readme_preview")
@@ -280,9 +284,37 @@ class RepoDetailsScreen(Screen):
             asyncio.create_task(self.ensure_update_checked())
 
     async def load_claude_plugins(self) -> None:
-        self.claude_plugins = await self.app.provider.fetch_claude_plugins(self.repo["full_name"])
+        if self.claude_plugins is None:
+            self.claude_plugins = await self.app.provider.fetch_claude_plugins(self.repo["full_name"])
         if self.claude_plugins:
+            await self.app.load_claude_plugins()
             self.render_repo_meta()
+            self.show_install_buttons()
+
+    async def load_skills(self) -> None:
+        self.skills = await self.app.provider.fetch_skills(self.repo["full_name"])
+        self.show_install_buttons()
+
+    def not_installed(self) -> list[dict]:
+        """The plugins or skills this repo offers that aren't installed from it yet."""
+        if self.claude_plugins:
+            # A plugin installed only for another project is not available here
+            installed = {p["id"] for p in self.app.claude_plugins if p.get("projectPath") in (None, os.getcwd())}
+            return [p for p in self.claude_plugins if p["id"] not in installed]
+        slug = self.repo["full_name"].lower() if self.repo else None
+        return [s for s in self.skills or []
+                if ((get_installed_package(s["name"]) or {}).get("repo_slug") or "").lower() != slug]
+
+    def show_install_buttons(self) -> None:
+        nothing_left = bool(self.installed or self.claude_plugins) and not self.not_installed()
+        self.query_one("#btn-install", Button).display = not nothing_left
+        self.query_one("#btn-export", Button).display = not self.installed and not nothing_left
+        self.refresh_bindings()
+
+    def check_action(self, action: str, parameters: tuple) -> bool:
+        """Keeps keys without a visible button out of the footer."""
+        button = {"install": "#btn-install", "update_skill": "#btn-update", "export_skill": "#btn-export"}.get(action)
+        return not button or not self.is_mounted or self.query_one(button, Button).display
 
     def render_repo_meta(self) -> None:
         # Prepare meta summary
@@ -309,10 +341,12 @@ class RepoDetailsScreen(Screen):
         impl_type = self.repo.get("impl_type") or "Skills"
         if self.installed:
             action_hint = self.installed_summary()
-        elif self.claude_plugins:
+        elif self.claude_plugins and self.not_installed():
             action_hint = "[bold #9ece6a]Claude Code plugin: Press Enter to Install[/]"
+        elif self.claude_plugins:
+            action_hint = "[bold #9ece6a]INSTALLED[/]\nUpdate or remove it from the Installed view"
         elif "skill" in impl_type.lower():
-            action_hint = "[bold #9ece6a]Recommended: Press E to Export Skill (no download needed)[/]"
+            action_hint = "[bold #9ece6a]Recommended: Press Enter to Install Skill[/]"
         else:
             action_hint = "[bold #7aa2f7]Recommended: Press Enter to Install Binary / Server[/]"
 
@@ -432,22 +466,30 @@ class RepoDetailsScreen(Screen):
             self.action_export_skill()
 
     def action_install(self) -> None:
-        if self.installed:
-            self.notify(f"Already installed as '{self.installed['package_slug']}'. Press U to update.",
-                        title="Already Installed")
-            return
         if self.repo:
             asyncio.create_task(self._install_flow())
 
     async def _install_flow(self) -> None:
-        if self.claude_plugins is None:
+        # With a skill from this repo installed, don't offer the same thing again as a plugin
+        if self.claude_plugins is None and not self.installed:
             await self.load_claude_plugins()
-        if self.claude_plugins is None:
+        if self.claude_plugins is None and not self.installed:
             self.notify("Couldn't reach GitHub to check how this installs. Try again.",
                         title="Install", severity="error")
             return
-        if self.claude_plugins:
-            self._install_claude_plugin()
+        if not self.claude_plugins and self.skills is None:
+            await self.load_skills()
+        if not self.claude_plugins and self.skills is None:
+            from app.client import RATE_LIMIT_HINT
+            reason = f"GitHub rate limit reached ({RATE_LIMIT_HINT})" if self.app.provider.rate_limited else "Couldn't reach GitHub"
+            self.notify(f"{reason}. Try again later.", title="Install", severity="error")
+            return
+        choices = self.not_installed()
+        if choices:
+            self._install_claude_plugin(choices) if self.claude_plugins else self._install_skill(choices)
+            return
+        if self.installed or self.claude_plugins:
+            self.notify("Everything in this repo is already installed.", title="Already Installed")
             return
 
         # First push the confirmation dialog screen
@@ -461,23 +503,35 @@ class RepoDetailsScreen(Screen):
         
         self.app.push_screen(InstallConfirmScreen(self.repo), callback=handle_confirmation)
 
-    def _install_claude_plugin(self) -> None:
+    def _install_claude_plugin(self, plugins: list[dict]) -> None:
         from app.claude_plugins import install_plugin
-        from app.screens.plugins import PluginInstallScreen
+        from app.screens.plugins import PickInstallScreen
         slug = self.repo["full_name"]
 
-        def handle_choice(name: str | None) -> None:
-            if name:
+        def handle_choice(plugin: dict | None) -> None:
+            if plugin:
+                name = plugin["name"]
                 self.app.push_screen(ProgressScreen(f"Installing {name}...", lambda: install_plugin(name, slug)),
-                                     callback=lambda _: asyncio.create_task(self.app.load_claude_plugins()))
+                                     callback=lambda _: asyncio.create_task(self.load_claude_plugins()))
 
-        self.app.push_screen(PluginInstallScreen(slug, self.claude_plugins), callback=handle_choice)
+        self.app.push_screen(PickInstallScreen("Claude Code Plugin", slug, plugins), callback=handle_choice)
+
+    def _install_skill(self, skills: list[dict]) -> None:
+        from app.local_skills import install_paths, install_skill
+        from app.screens.plugins import PickInstallScreen
+        slug = self.repo["full_name"]
+        for skill in skills:
+            exists = any(os.path.exists(p) for p in install_paths(skill["name"]))
+            skill["description"] = "Replaces your current copy and keeps a backup" if exists else skill["path"]
+
+        def handle_choice(skill: dict | None) -> None:
+            if skill:
+                self.app.push_screen(ProgressScreen(f"Installing {skill['name']}...", lambda: install_skill(skill, slug)),
+                                     callback=lambda _: self.after_change())
+
+        self.app.push_screen(PickInstallScreen("Skill", slug, skills), callback=handle_choice)
 
     def action_export_skill(self) -> None:
-        if self.installed:
-            self.notify(f"Already installed as '{self.installed['package_slug']}'. Exporting would write a second, "
-                        "README-only copy. Press U to update instead.", title="Already Installed", severity="warning")
-            return
         if not self.repo:
             return
 
@@ -495,26 +549,23 @@ class RepoDetailsScreen(Screen):
         self.app.push_screen(ExportConfirmScreen(self.repo["full_name"]), callback=handle_export_target)
 
     def action_update_skill(self) -> None:
-        if not self.installed:
-            self.notify("This isn't installed locally.", title="Nothing to Update", severity="warning")
-            return
-        if not self.installed.get("repo_slug"):
-            self.notify("SKILL.md has no 'repository:' GitHub link, so there's no source to update from.",
-                        title="Can't Update", severity="warning")
-            return
         asyncio.create_task(self._update_flow())
 
     async def _update_flow(self) -> None:
-        from app.local_skills import is_newer, normalize_version, update_skill
+        from app.local_skills import has_version, is_newer, normalize_version, update_skill
 
-        self.notify(f"Checking {self.installed['repo_slug']} for the latest version...", title="Update")
-        errors = await self._run_update_check(force=True)
-        pkg = self.installed
-        if errors or not pkg.get("latest_version"):
-            self.notify(errors[0] if errors else "Couldn't determine the latest version.",
-                        title="Update Check Failed", severity="error")
-            return
-        if is_newer(pkg["latest_version"], pkg.get("version")) is False:
+        if has_version(self.installed):
+            self.notify(f"Checking {self.installed['repo_slug']} for the latest version...", title="Update")
+            errors = await self._run_update_check(force=True)
+            pkg = self.installed
+            if errors or not pkg.get("latest_version"):
+                self.notify(errors[0] if errors else "Couldn't determine the latest version.",
+                            title="Update Check Failed", severity="error")
+                return
+        else:
+            # Repo releases say nothing about a skill without a version, so take the default branch
+            pkg = {**self.installed, "latest_version": None, "latest_ref": None}
+        if is_newer(pkg.get("latest_version"), pkg.get("version")) is False:
             self.notify(f"{pkg['package_slug']} is already up to date (v{normalize_version(pkg.get('version'))}).",
                         title="Up to Date", severity="information")
             return

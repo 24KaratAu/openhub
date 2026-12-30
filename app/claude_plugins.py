@@ -33,10 +33,11 @@ async def list_plugins() -> list[dict]:
 
 
 def parse_marketplace(text: str) -> list[dict]:
-    """Returns the installable plugins ({name, description}) in a marketplace.json."""
+    """Returns the installable plugins ({id, name, description}) in a marketplace.json."""
     try:
-        plugins = json.loads(text)["plugins"]
-        return [{"name": p["name"], "description": str(p.get("description") or "")}
+        marketplace = json.loads(text)
+        plugins = marketplace["plugins"]
+        return [{"id": f"{p['name']}@{marketplace['name']}", "name": p["name"], "description": str(p.get("description") or "")}
                 for p in plugins if PLUGIN_NAME_RE.fullmatch(p["name"])]
     except (ValueError, KeyError, TypeError, AttributeError) as e:
         logger.warning(f"Unreadable marketplace.json: {e}")
