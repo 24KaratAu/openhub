@@ -62,7 +62,7 @@ openhub
 6. **Skill Install**: Press `Enter` on a repo to install any skill it contains, with all its files, to `~/.claude/skills/` and `~/.agents/skills/`. If the repo has no skill, press `E` to export its README as `SKILL.md` prompt instructions directly to `./.agents/skills/` and `./.opencode/skills/`.
 7. **Activity History Log**: Logs all actions (Installed, Updated, Exported, Failed, Removed) to a persistent local SQLite database.
 8. **Installed Skill Updates**: The Installed view reads each skill's `SKILL.md` (`version`, `repository`) and shows whether a newer release exists on GitHub. Press `U` on a skill's details page to update every installed copy; the previous version is backed up to `~/.cache/opencode-hub/backups/` and restored automatically if the update fails.
-9. **Claude Code Plugins**: Install plugins from any GitHub repo with a `.claude-plugin/marketplace.json`, then update, enable, disable or uninstall them from the Installed view. OpenHub runs the `claude plugin` commands for you, so Claude Code must be installed.
+9. **Claude Code Plugins**: Install plugins from any GitHub repo with a `.claude-plugin/marketplace.json`, then update, enable, disable or uninstall them from the Installed view. Search also covers every marketplace Claude Code knows. OpenHub runs the `claude plugin` commands for you, so Claude Code must be installed.
 10. **Update Notice**: On startup, OpenHub checks PyPI and tells you when a newer version is available.
 
 ### GitHub Rate Limits
