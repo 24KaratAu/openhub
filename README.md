@@ -62,6 +62,7 @@ openhub
 6. **Universal Skill Export**: Press `E` to export 1-click `SKILL.md` prompt instructions directly to `./.agents/skills/` and `./.opencode/skills/`.
 7. **Activity History Log**: Logs all actions (Installed, Updated, Exported, Failed, Removed) to a persistent local SQLite database.
 8. **Installed Skill Updates**: The Installed view reads each skill's `SKILL.md` (`version`, `repository`) and shows whether a newer release exists on GitHub. Press `U` on a skill's details page to update every installed copy; the previous version is backed up to `~/.cache/opencode-hub/backups/` and restored automatically if the update fails.
+9. **Claude Code Plugins**: Install plugins from any GitHub repo with a `.claude-plugin/marketplace.json`, then update, enable, disable or uninstall them from the Installed view. OpenHub runs the `claude plugin` commands for you, so Claude Code must be installed.
 
 ### GitHub Rate Limits
 
@@ -91,7 +92,8 @@ Read the full technical documentation in [HOW_IT_WORKS.md](https://github.com/24
 | **`S`** / **`/`** | Toggle Spotlight Search palette |
 | **`I`** | View Installed packages |
 | **`E`** | Export Skill directly (`SKILL.md` & Agent definition) |
-| **`U`** | Update an installed skill from its GitHub source (in Details) |
+| **`U`** | Update an installed skill (in Details) or Claude Code plugin (from Installed) |
+| **`T`** / **`X`** | Enable or disable / uninstall a Claude Code plugin (from Installed) |
 | **`L`** | View Operation History logs |
 | **`R`** | Refresh cache and sync repositories |
 | **`F`** | Cycle implementation type filters (in Browse mode) |
@@ -125,6 +127,7 @@ openhub/
     ├── classifier.py       # Heuristic classification & Quality Score algorithms
     ├── exporter.py         # Universal SKILL.md & Agent exporter
     ├── installer.py        # Asynchronous installation runner subprocess
+    ├── claude_plugins.py   # Claude Code plugin listing, install & management
     ├── local_skills.py     # Installed skill scanner, version checks & updater
     │
     ├── screens/            # UI Screen views

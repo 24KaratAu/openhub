@@ -62,6 +62,7 @@ openhub
 6. **Exportación Universal de Habilidades**: Presione `E` para exportar instrucciones de prompt `SKILL.md` con un solo clic directamente a `./.agents/skills/` y `./.opencode/skills/`.
 7. **Log de Historial de Actividad**: Registra todas las acciones (Instalado, Actualizado, Exportado, Fallido, Eliminado) en una base de datos local SQLite persistente.
 8. **Actualización de Habilidades Instaladas**: La vista de Instalados lee el `SKILL.md` de cada habilidad (`version`, `repository`) y muestra si hay una versión más reciente en GitHub. Presione `U` en la página de detalles de una habilidad para actualizar todas sus copias instaladas; la versión anterior se respalda en `~/.cache/opencode-hub/backups/` y se restaura automáticamente si la actualización falla.
+9. **Plugins de Claude Code**: Instale plugins desde cualquier repositorio de GitHub con un `.claude-plugin/marketplace.json` y luego actualícelos, actívelos, desactívelos o desinstálelos desde la vista de Instalados. OpenHub ejecuta los comandos `claude plugin` por usted, por lo que Claude Code debe estar instalado.
 
 ### Límites de GitHub
 
@@ -91,7 +92,8 @@ Lea la documentación técnica completa en [HOW_IT_WORKS.md](https://github.com/
 | **`S`** / **`/`** | Alternar paleta de Búsqueda Spotlight |
 | **`I`** | Ver paquetes Instalados |
 | **`E`** | Exportar Habilidad directamente (`SKILL.md` y definición de Agente) |
-| **`U`** | Actualizar una habilidad instalada desde su origen en GitHub (en Detalles) |
+| **`U`** | Actualizar una habilidad instalada (en Detalles) o un plugin de Claude Code (desde Instalados) |
+| **`T`** / **`X`** | Activar o desactivar / desinstalar un plugin de Claude Code (desde Instalados) |
 | **`L`** | Ver logs del Historial de Operaciones |
 | **`R`** | Refrescar caché y sincronizar repositorios |
 | **`F`** | Ciclar filtros de tipo de implementación (en modo Explorar) |
