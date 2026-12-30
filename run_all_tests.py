@@ -6,7 +6,8 @@ import subprocess
 SCRIPTS = [
     "test_core.py",
     "test_local_skills.py",
-    "test_catalog.py"
+    "test_catalog.py",
+    "test_claude_plugins.py"
 ]
 
 TESTS_DIR = os.path.join(os.path.dirname(__file__), "tests")
