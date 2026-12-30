@@ -14,14 +14,24 @@ os.chdir(SANDBOX)
 sys.path.insert(0, PROJECT_ROOT)
 
 import httpx
-from textual.widgets import ListView, Static
+from textual.widgets import Input, ListView, Static
 from app import cache, claude_plugins
 from app.client import GitHubProvider
 from app.main import OpenHubApp
-from app.screens import PickInstallScreen, PluginManageScreen, RepoDetailsScreen
+from app.screens import PickInstallScreen, PluginManageScreen, RepoDetailsScreen, SearchScreen
 
 CALLS = os.path.join(SANDBOX, "calls.jsonl")
 DEMO = {"id": "demo@acme", "version": "1.0.0", "scope": "user", "enabled": True, "installedAt": "2026-12-30T00:00:00Z"}
+AVAILABLE = [
+    {"pluginId": "code-setup@directory", "name": "code-setup", "marketplaceName": "directory", "description": "Set up",
+     "source": {"url": "https://github.com/acme/code-setup"}},
+    {"pluginId": "code-setup@official", "name": "code-setup", "marketplaceName": "official", "description": "Set up",
+     "source": "./plugins/code-setup", "installCount": 9},
+    {"pluginId": "helper@directory", "name": "helper", "marketplaceName": "directory", "description": "Code setup [/] help",
+     "source": {}, "installCount": 99},
+    {"pluginId": "demo@directory", "name": "demo", "marketplaceName": "directory", "source": {}},
+    {"pluginId": "--config@directory", "name": "--config", "marketplaceName": "directory", "source": {}},
+]
 BUILTIN = {"id": "core@builtin", "version": "unknown", "scope": "user", "enabled": True}
 
 # Stands in for the claude CLI: records its arguments, lists two plugins, and fails when told to
@@ -29,7 +39,9 @@ FAKE_CLAUDE = f"""#!{sys.executable}
 import json, os, sys
 with open({CALLS!r}, "a") as f:
     f.write(json.dumps([sys.argv[1:], os.getcwd()]) + "\\n")
-if sys.argv[2] == "list":
+if "--available" in sys.argv:
+    print({json.dumps({"installed": [DEMO, BUILTIN], "available": AVAILABLE})!r})
+elif sys.argv[2] == "list":
     print({json.dumps([DEMO, BUILTIN])!r})
 else:
     print("ran " + sys.argv[2])
@@ -69,6 +81,18 @@ class TestClaudePlugins(FakeClaudeCase):
             asyncio.run(claude_plugins.list_plugins())
         with mock.patch.dict(os.environ, {"PATH": ""}):
             self.assertEqual(asyncio.run(claude_plugins.list_plugins()), [])
+
+    def test_catalog_merges_copies_and_ranks_name_matches_first(self):
+        catalog = asyncio.run(claude_plugins.plugin_catalog())
+        self.assertEqual([(p["id"], bool(p["installed"])) for p in catalog],
+                         [("demo@acme", True), ("helper@directory", False), ("code-setup@official", False)])
+
+        def search(query):
+            return [p["id"] for p in claude_plugins.search_catalog(catalog, query)]
+        self.assertEqual(search("Code Setup"), ["code-setup@official", "helper@directory"])
+        self.assertEqual(search("directory code-setup"), ["helper@directory", "code-setup@official"])
+        self.assertEqual(search("code nothing"), [])
+        self.assertEqual(search("--"), [])
 
     def test_marketplace_rejects_names_that_look_like_options(self):
         text = json.dumps({"name": "acme", "plugins": [{"name": "good", "description": None}, {"name": "--config"}, {"name": "a b"}]})
@@ -153,6 +177,63 @@ class TestPluginScreens(FakeClaudeCase):
             self.assertIsInstance(app.screen, PluginManageScreen)
             await pilot.press("x")
             await self.wait_for(pilot, lambda: any("uninstall" in c[0] for c in calls()))
+        self.run_app(steps)
+
+    def test_search_installs_a_plugin_and_manages_an_installed_one(self):
+        async def search(app, pilot, query):
+            app.push_screen(SearchScreen())
+            await self.wait_for(pilot, lambda: isinstance(app.screen, SearchScreen) and app.screen.query("#search-input"))
+            app.screen.query_one("#search-input", Input).value = query
+            results = app.screen.query_one("#search-results-list", ListView)
+            await self.wait_for(pilot, lambda: results.children and hasattr(results.children[0], "plugin"))
+            await pilot.pause()
+            await pilot.press("down", "enter")
+
+        async def steps(app, pilot):
+            with mock.patch.object(GitHubProvider, "search", lambda *a: asyncio.sleep(0, [])):
+                await search(app, pilot, "code setup")
+                await self.wait_for(pilot, lambda: isinstance(app.screen, PickInstallScreen))
+                await pilot.pause()
+                await pilot.press("enter")
+                await self.wait_for(pilot, lambda: ["plugin", "install", "code-setup@official"] in [c[0] for c in calls()])
+                await self.wait_for(pilot, lambda: not app.screen.query_one("#btn-dismiss").disabled)
+                app.screen.dismiss()
+                await search(app, pilot, "demo")
+                await self.wait_for(pilot, lambda: isinstance(app.screen, PluginManageScreen))
+                await pilot.press("t")
+                await self.wait_for(pilot, lambda: any(c[0][1] == "disable" for c in calls()))
+        self.run_app(steps)
+
+    def test_late_search_results_keep_the_highlighted_item(self):
+        repo = GitHubProvider()._map_repo({
+            "id": 1, "full_name": "acme/code-setup", "name": "code-setup", "owner": {"login": "acme"},
+            "description": "code setup", "html_url": "https://github.com/acme/code-setup", "updated_at": "2026-01-01"})
+
+        async def steps(app, pilot):
+            app.push_screen(SearchScreen())
+            await self.wait_for(pilot, lambda: app.plugin_catalog and app.screen.query("#search-input"))
+            screen, catalog = app.screen, app.plugin_catalog
+            app.plugin_catalog, screen.repos = [], [repo]
+            with mock.patch.object(GitHubProvider, "search", lambda *a: asyncio.sleep(0, [])):
+                screen.query_one("#search-input", Input).value = "code setup"
+                results = screen.query_one("#search-results-list", ListView)
+                await self.wait_for(pilot, lambda: len(results.children) and screen.status == "No more results on GitHub.")
+                await pilot.press("down")
+                self.assertEqual(results.highlighted_child.repo["full_name"], "acme/code-setup")
+                app.plugin_catalog = catalog
+                screen.call_next(screen.show_results)
+                await self.wait_for(pilot, lambda: hasattr(results.children[0], "plugin"))
+                await pilot.pause()
+                self.assertEqual(results.highlighted_child.repo["full_name"], "acme/code-setup")
+                self.assertEqual(results.index, 2)
+                # Enter opens the page only, without also pressing Install on it
+                with mock.patch.object(GitHubProvider, "fetch_repo", lambda *a: asyncio.sleep(0, repo)), \
+                     mock.patch.object(GitHubProvider, "fetch_claude_plugins", lambda *a: asyncio.sleep(0, [])), \
+                     mock.patch.object(GitHubProvider, "fetch_skills", lambda *a: asyncio.sleep(0, [])):
+                    await pilot.press("enter")
+                    await self.wait_for(pilot, lambda: isinstance(app.screen, RepoDetailsScreen))
+                    await pilot.pause(0.5)
+                    self.assertIsInstance(app.screen, RepoDetailsScreen)
         self.run_app(steps)
 
     def test_new_openhub_version_is_announced(self):

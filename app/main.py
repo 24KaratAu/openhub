@@ -282,6 +282,7 @@ class OpenHubApp(App):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.claude_plugins: list[dict] = []
+        self.plugin_catalog: list[dict] = []
         # Child views query the database while mounting, which happens before on_mount below,
         # so the schema must exist (and be migrated) first
         init_db()
@@ -504,6 +505,20 @@ class OpenHubApp(App):
         if plugins != self.claude_plugins:
             self.claude_plugins = plugins
             self.refresh_active_views()
+
+    def install_claude_plugin(self, plugin: dict) -> None:
+        """Asks, then installs a plugin found in the catalog."""
+        from app.claude_plugins import install_known_plugin
+        from app.screens import PickInstallScreen
+        from app.screens.details import ProgressScreen
+
+        def handle_choice(choice: dict | None) -> None:
+            if choice:
+                self.push_screen(ProgressScreen(f"Installing {plugin['name']}...", lambda: install_known_plugin(plugin["id"])),
+                                 callback=lambda _: asyncio.create_task(self.load_claude_plugins()))
+
+        source = plugin["id"].rsplit("@", 1)[1] + (f" ({plugin['url']})" if plugin["url"] else "")
+        self.push_screen(PickInstallScreen("Claude Code Plugin", source, [plugin]), handle_choice)
 
     def manage_claude_plugin(self, plugin: dict) -> None:
         from app.claude_plugins import manage_plugin
