@@ -13,6 +13,8 @@ BACKUP_DIR = os.path.expanduser("~/.cache/opencode-hub/backups")
 
 # Folders that live next to skills but are not skills themselves
 IGNORED_DIR_NAMES = {"synced", "marketplaces", "node_modules", "__pycache__"}
+# Folders whose SKILL.md files are samples or dependencies, not skills a repo offers
+NON_SKILL_DIRS = {"node_modules", "tests", "fixtures"}
 BACKUP_NAME_RE = re.compile(r"\.bak(-|$)")
 GITHUB_SLUG_RE = re.compile(r"github\.com[/:]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)")
 
@@ -79,6 +81,18 @@ def extract_repo_slug(meta: dict) -> str | None:
                 repo = repo[:-4]
             return f"{m.group(1)}/{repo}"
     return None
+
+
+def record_source(skill_file: str, repo_slug: str) -> None:
+    """Adds a repository: field to a SKILL.md that names no source, so the skill can be updated later."""
+    meta = parse_frontmatter(skill_file)
+    if "repository" in meta or extract_repo_slug(meta):
+        return
+    with open(skill_file, encoding="utf-8", errors="surrogateescape", newline="") as f:
+        first, newline, rest = f.read().partition("\n")
+    if first.strip() == "---":
+        with open(skill_file, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+            f.write(f"{first}{newline}repository: https://github.com/{repo_slug}\n{rest}")
 
 
 def scan_local_skills() -> dict[str, dict]:
@@ -160,7 +174,7 @@ def locate_skill_root(extracted_root: str, skill_name: str) -> str | None:
     """Finds the folder inside an extracted repo that holds the skill's SKILL.md."""
     candidates = []
     for root, dirs, files in os.walk(extracted_root):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in {"node_modules", "tests", "fixtures"}]
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in NON_SKILL_DIRS]
         if "SKILL.md" in files:
             candidates.append(root)
     if not candidates:
@@ -175,13 +189,37 @@ def locate_skill_root(extracted_root: str, skill_name: str) -> str | None:
     return by_depth[0] if len(candidates) == 1 else None
 
 
+def skill_folders(files: list[str], repo_name: str) -> list[dict]:
+    """Returns the skills ({name, path}) among a repo's file paths, keeping the least nested of each name."""
+    found: dict[str, str] = {}
+    for file in sorted(files, key=lambda f: f.count("/")):
+        *folders, filename = file.split("/")
+        if filename != "SKILL.md" or any(f.startswith(".") or f in NON_SKILL_DIRS for f in folders):
+            continue
+        name = folders[-1] if folders else repo_name
+        if not is_ignored_dir(name):
+            found.setdefault(name, "/".join(folders))
+    return [{"name": name, "path": path} for name, path in found.items()]
+
+
+def install_paths(skill_name: str) -> list[str]:
+    """Claude Code reads the first folder, most other agents the second."""
+    return [os.path.join(os.path.expanduser(d), skill_name) for d in ("~/.claude/skills", "~/.agents/skills")]
+
+
+def install_skill(skill: dict, repo_slug: str) -> AsyncGenerator[str, None]:
+    """Installs one of the skill_folders() of a repo from its default branch."""
+    return update_skill(skill["name"], install_paths(skill["name"]), repo_slug, None, None, skill["path"])
+
+
 async def update_skill(skill_name: str, paths: list[str], repo_slug: str, ref: str | None,
-                       current_version: str | None) -> AsyncGenerator[str, None]:
+                       current_version: str | None, repo_path: str | None = None) -> AsyncGenerator[str, None]:
     """
     Downloads repo_slug at ref (a release tag, or the default branch if None), backs up every
-    installed copy of the skill to BACKUP_DIR, replaces it with the new files, then verifies
-    the installed SKILL.md. Restores the backup if anything fails. Yields log lines; the final
-    line starts with [SUCCESS] or [FAIL].
+    installed copy of the skill to BACKUP_DIR, puts the new files at each path, then verifies
+    the installed SKILL.md. Restores the backup if anything fails. repo_path is the skill's folder
+    in the repo; without it the folder is found by name. Yields log lines; the last [..] status
+    is [SUCCESS] or [FAIL].
     """
     import httpx
     from app.cache import log_history, add_installed_package
@@ -191,7 +229,7 @@ async def update_skill(skill_name: str, paths: list[str], repo_slug: str, ref: s
     url = f"https://api.github.com/repos/{repo_slug}/tarball" + (f"/{ref}" if ref else "")
     work_dir = tempfile.mkdtemp(prefix="openhub-update-")
     try:
-        yield f"[INFO] Updating {skill_name} from {repo_slug} ({ref_label})"
+        yield f"[INFO] Getting {skill_name} from {repo_slug} ({ref_label})"
         yield f"[FETCH] Downloading {url}"
         tar_path = os.path.join(work_dir, "src.tar.gz")
         try:
@@ -204,7 +242,7 @@ async def update_skill(skill_name: str, paths: list[str], repo_slug: str, ref: s
                             f.write(chunk)
         except Exception as e:
             reason = str(e) or type(e).__name__
-            log_history(skill_name, "failed", f"Update download failed: {reason}")
+            log_history(skill_name, "failed", f"Download failed: {reason}")
             yield f"[FAIL] Download failed: {reason}. Nothing was changed."
             return
 
@@ -214,15 +252,19 @@ async def update_skill(skill_name: str, paths: list[str], repo_slug: str, ref: s
         try:
             _safe_extract(tar_path, extract_dir)
         except Exception as e:
-            log_history(skill_name, "failed", f"Update extract failed: {e}")
+            log_history(skill_name, "failed", f"Extract failed: {e}")
             yield f"[FAIL] Could not extract archive: {e}. Nothing was changed."
             return
 
-        new_root = locate_skill_root(extract_dir, skill_name)
-        if not new_root:
+        if repo_path is None:
+            new_root = locate_skill_root(extract_dir, skill_name)
+        else:
+            new_root = os.path.join(extract_dir, os.listdir(extract_dir)[0], repo_path)
+        if not new_root or not os.path.isfile(os.path.join(new_root, "SKILL.md")):
             log_history(skill_name, "failed", f"No SKILL.md for '{skill_name}' found in {repo_slug}@{ref_label}")
             yield f"[FAIL] Could not find a SKILL.md for '{skill_name}' in {repo_slug}. Nothing was changed."
             return
+        record_source(os.path.join(new_root, "SKILL.md"), repo_slug)
         new_version = parse_frontmatter(os.path.join(new_root, "SKILL.md")).get("version")
         yield f"[OK] Found skill at {os.path.relpath(new_root, extract_dir)} (version {new_version or 'unknown'})"
 
@@ -230,8 +272,14 @@ async def update_skill(skill_name: str, paths: list[str], repo_slug: str, ref: s
         paths = list(dict.fromkeys(os.path.realpath(p) for p in paths))
         stamp = datetime.now().strftime("%Y%m%d%H%M%S")
         backups: list[tuple[str, str]] = []
+        created: list[str] = []
         try:
             for path in paths:
+                if not os.path.exists(path):
+                    created.append(path)
+                    shutil.copytree(new_root, path)
+                    yield f"[WRITE] Installed to {path}"
+                    continue
                 old = parse_frontmatter(os.path.join(path, "SKILL.md")).get("version") or "unknown"
                 backup = os.path.join(BACKUP_DIR, f"{skill_name}-{stamp}", f"{len(backups)}-v{old}")
                 os.makedirs(os.path.dirname(backup), exist_ok=True)
@@ -246,14 +294,22 @@ async def update_skill(skill_name: str, paths: list[str], repo_slug: str, ref: s
                 if installed != new_version:
                     raise RuntimeError(f"verification failed: {path} reports version {installed}")
         except Exception as e:
+            for path in created:
+                shutil.rmtree(path, ignore_errors=True)
             for path, backup in backups:
                 shutil.rmtree(path, ignore_errors=True)
                 shutil.move(backup, path)
-            log_history(skill_name, "failed", f"Update failed and was rolled back: {e}")
-            yield f"[FAIL] Update failed: {e}. Restored the previous version."
+            log_history(skill_name, "failed", f"Failed and was rolled back: {e}")
+            yield f"[FAIL] {'Update' if backups else 'Install'} failed: {e}. " + (
+                "Restored the previous version." if backups else "Nothing was installed.")
             return
 
         add_installed_package(skill_name, new_version or "unknown", "INSTALLED", "Skills")
+        if not backups:
+            log_history(skill_name, "installed", f"{new_version or 'unknown'} from {repo_slug}@{ref_label}")
+            yield f"[SUCCESS] Installed {skill_name}"
+            yield "[INFO] Restart Claude Code / OpenCode to load it."
+            return
         log_history(skill_name, "updated",
                     f"{current_version or 'unknown'} -> {new_version or 'unknown'} from {repo_slug}@{ref_label}. "
                     f"Backup: {os.path.dirname(backups[0][1])}")
@@ -267,11 +323,17 @@ async def update_skill(skill_name: str, paths: list[str], repo_slug: str, ref: s
 UPDATE_CHECK_MAX_AGE_HOURS = 6
 
 
+def has_version(pkg: dict) -> bool:
+    return _version_tuple(pkg.get("version")) is not None
+
+
 def update_status(pkg: dict) -> tuple[str, str]:
     """Returns (label, color) describing whether an installed skill has an update."""
     current = pkg.get("version")
     if not pkg.get("repo_slug"):
         return "no source repo in SKILL.md, can't check for updates", "#565f89"
+    if not has_version(pkg):
+        return "no version number, press U on its page to get the latest copy", "#565f89"
     if not pkg.get("checked_at"):
         return "checking for updates...", "#565f89"
     latest = pkg.get("latest_version")
@@ -300,7 +362,7 @@ async def check_for_updates(provider, packages: list[dict], force: bool = False)
     from app.cache import set_update_check
     errors = []
     for pkg in packages:
-        if not pkg.get("repo_slug") or not (force or _check_is_stale(pkg)):
+        if not pkg.get("repo_slug") or not has_version(pkg) or not (force or _check_is_stale(pkg)):
             continue
         result = await provider.fetch_latest_version(pkg["repo_slug"], pkg["package_slug"])
         if result["error"]:

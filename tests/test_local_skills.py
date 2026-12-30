@@ -76,7 +76,7 @@ async def collect(gen):
 
 class LocalSkillsTestBase(unittest.TestCase):
     def setUp(self):
-        for d in (os.path.join(SANDBOX, ".claude"), os.path.join(SANDBOX, ".cache")):
+        for d in (os.path.join(SANDBOX, n) for n in (".claude", ".agents", ".cache")):
             shutil.rmtree(d, ignore_errors=True)
         os.makedirs(SKILLS_DIR)
         cache.init_db()
@@ -257,6 +257,68 @@ class TestUpdateSkill(LocalSkillsTestBase):
             lines = run(collect(local_skills.update_skill("demo", [self.path], "acme/demo-skill", None, "3.24.0")))
         self.assertIn("Unsafe path", lines[-1])
         self.assertEqual(self.installed_version(), "3.24.0")
+
+
+class TestInstallSkill(LocalSkillsTestBase):
+    NO_SOURCE = "---\nname: other-name\ndescription: Demo\n---\n\n# Demo\n"
+    SKILL = {"name": "demo", "path": "skills/demo"}
+
+    def setUp(self):
+        super().setUp()
+        self.claude, self.agents = local_skills.install_paths("demo")
+
+    def install(self):
+        body = make_tarball({"skills/demo/SKILL.md": self.NO_SOURCE, "skills/demo/scripts/run.py": "new",
+                             "demo/SKILL.md": skill_md("demo", "9.9.9")})
+        with patch_httpx(lambda r: httpx.Response(200, content=body)):
+            return run(collect(local_skills.install_skill(self.SKILL, "acme/skills")))
+
+    def test_skill_folders_skips_samples_and_keeps_least_nested(self):
+        files = ["SKILL.md", "README.md", "pkg/skills/a/SKILL.md", "skills/a/SKILL.md", "skills/b/SKILL.md",
+                 ".claude/skills/c/SKILL.md", "tests/d/SKILL.md", "skills/b/NOT-SKILL.md"]
+        self.assertEqual(local_skills.skill_folders(files, "repo"), [
+            {"name": "repo", "path": ""}, {"name": "a", "path": "skills/a"}, {"name": "b", "path": "skills/b"}])
+
+    def test_installs_all_files_and_records_the_source(self):
+        lines = self.install()
+        self.assertIn("[SUCCESS] Installed demo", lines)
+        for path in (self.claude, self.agents):
+            self.assertTrue(os.path.exists(os.path.join(path, "scripts", "run.py")))
+        pkg = {p["package_slug"]: p for p in cache.get_installed_packages()}["demo"]
+        self.assertEqual((pkg["repo_slug"], pkg["version"]), ("acme/skills", "unknown"))
+        self.assertIn("press U", local_skills.update_status(pkg)[0])
+        # No provider: a skill without a version must not cost a GitHub request
+        self.assertEqual(run(local_skills.check_for_updates(None, [pkg])), [])
+
+    def test_existing_copy_is_backed_up(self):
+        write_skill(SKILLS_DIR, "demo", "demo", "1.0.0", extra={"mine.txt": "keep me"})
+        self.assertTrue(any(l.startswith("[BACKUP]") for l in self.install()))
+        self.assertFalse(os.path.exists(os.path.join(self.claude, "mine.txt")))
+        saved = [f for _, _, files in os.walk(local_skills.BACKUP_DIR) for f in files]
+        self.assertIn("mine.txt", saved)
+
+    def test_failure_removes_new_copies_and_restores_old_ones(self):
+        write_skill(os.path.dirname(self.agents), "demo", "demo", "1.0.0", extra={"mine.txt": "keep me"})
+        real, calls = shutil.copytree, []
+
+        def fail_second(src, dst, *args, **kwargs):
+            calls.append(dst)
+            if len(calls) == 2:
+                raise OSError("disk full")
+            return real(src, dst, *args, **kwargs)
+        with mock.patch("app.local_skills.shutil.copytree", fail_second):
+            lines = self.install()
+        self.assertIn("disk full", lines[-1])
+        self.assertFalse(os.path.exists(self.claude))
+        self.assertTrue(os.path.exists(os.path.join(self.agents, "mine.txt")))
+
+    def test_source_is_only_added_when_missing(self):
+        path = os.path.join(write_skill(SKILLS_DIR, "demo", "demo", "1.0.0"), "SKILL.md")
+        with open(path) as f:
+            before = f.read()
+        local_skills.record_source(path, "someone/else")
+        with open(path) as f:
+            self.assertEqual(f.read(), before)
 
 
 class TestUpdateStatus(unittest.TestCase):
