@@ -10,9 +10,6 @@ class HistoryView(ScrollableContainer):
         yield Label("OPERATION HISTORY LOG", classes="view-title")
         yield ListView(id="history-list")
 
-    def on_mount(self) -> None:
-        self.refresh_logs()
-
     def refresh_logs(self) -> None:
         logs = get_history_logs()
         history_list = self.query_one("#history-list", ListView)

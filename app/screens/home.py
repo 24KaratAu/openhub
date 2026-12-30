@@ -22,9 +22,6 @@ class HomeView(ScrollableContainer):
         yield Label("HOME DASHBOARD", classes="view-title")
         yield ListView(id="home-list")
 
-    def on_mount(self) -> None:
-        self.refresh_dashboard()
-
     def refresh_dashboard(self) -> None:
         repos = get_repositories()
         installed = get_installed_packages()

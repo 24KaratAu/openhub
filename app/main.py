@@ -29,9 +29,6 @@ class InstalledView(Vertical):
         yield Label("📦 INSTALLED PACKAGES", classes="view-title")
         yield ListView(id="installed-list")
 
-    def on_mount(self) -> None:
-        self.refresh_list()
-
     def refresh_list(self) -> None:
         installed = get_installed_packages()
         inst_list = self.query_one("#installed-list", ListView)
@@ -571,8 +568,8 @@ class OpenHubApp(App):
                     "uc-multi": "Multi-Agent"
                 }
                 uc_name = uc_map.get(item_id)
-                self.action_switch_view("browse")
                 self.query_one("#browse", BrowseView).update_use_case(uc_name)
+                self.action_switch_view("browse")
 
             # Curated Collections selection
             elif item_id.startswith("coll-"):
@@ -587,8 +584,8 @@ class OpenHubApp(App):
                     "coll-python": "Python Developer Toolkit"
                 }
                 coll_name = coll_map.get(item_id)
-                self.action_switch_view("collections")
                 self.query_one("#collections", CollectionsView).update_collection(coll_name)
+                self.action_switch_view("collections")
 
         elif list_id in ["home-list", "browse-list", "collection-list", "installed-list"]:
             # Repository Card selected -> Push Details Screen

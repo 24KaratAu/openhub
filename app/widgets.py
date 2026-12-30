@@ -1,8 +1,48 @@
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal, Vertical
-from textual.widgets import Static, ListItem, Label
+from textual.widgets import Static, ListItem, ListView, Label
 from textual.reactive import reactive
 from app.classifier import calculate_quality_score, classify_repository
+
+def _row_key(row: ListItem | None) -> str | None:
+    """Names the repository or plugin a row stands for, to find it again after a redraw."""
+    source = getattr(row, "repo", None) or getattr(row, "plugin", None) or {}
+    return source.get("full_name") or source.get("id")
+
+
+class LazyListView(ListView):
+    """A list that adds its rows while you scroll: drawing hundreds at once freezes the app."""
+
+    PAGE = 30
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._waiting: list[ListItem] = []
+
+    async def show(self, rows: list[ListItem]) -> None:
+        """Replaces the rows. While the list is in use, the same item stays highlighted."""
+        key = _row_key(self.highlighted_child) if self.screen.focused is self else None
+        index = next((i for i, row in enumerate(rows) if _row_key(row) == key), None) if key else None
+        drawn = max(self.PAGE, (index or 0) + 1)
+        self._waiting = []
+        async with self.batch():
+            await self.clear()
+            await self.extend(rows[:drawn])
+        self._waiting = rows[drawn:]
+        if index is not None:
+            self.index = index
+
+    def watch_scroll_y(self, old_value: float, new_value: float) -> None:
+        super().watch_scroll_y(old_value, new_value)
+        if self._waiting and new_value + self.size.height >= self.max_scroll_y:
+            self.call_next(self._draw_more)
+
+    async def _draw_more(self) -> None:
+        # One scroll reports many positions: wait until the last page is on screen before adding another
+        if self._waiting and self.children[-1].size.height:
+            rows, self._waiting = self._waiting[:self.PAGE], self._waiting[self.PAGE:]
+            await self.extend(rows)
+
 
 class RepoListItem(ListItem):
     """A highly scannable repository card displaying key metadata in a compact grid."""

@@ -7,7 +7,7 @@ from textual.containers import Vertical, ScrollableContainer
 from textual.widgets import Input, ListView, ListItem, Label, Static
 from textual.markup import escape
 from rapidfuzz import fuzz
-from app.widgets import RepoListItem
+from app.widgets import LazyListView, RepoListItem
 from app.cache import get_repositories
 from app.claude_plugins import plugin_catalog, search_catalog
 from app.screens.details import RepoDetailsScreen
@@ -28,7 +28,7 @@ class SearchScreen(ModalScreen):
     def compose(self) -> ComposeResult:
         yield Vertical(
             Input(placeholder="Search skills, plugins, agents, MCP servers...", id="search-input"),
-            ListView(id="search-results-list"),
+            LazyListView(id="search-results-list"),
             id="spotlight-dialog"
         )
 
@@ -53,10 +53,9 @@ class SearchScreen(ModalScreen):
     async def show_results(self) -> None:
         """Draws plugins, then repositories, then the status line for the typed query."""
         query = self.query_one("#search-input", Input).value.strip()
-        results_list = self.query_one("#search-results-list", ListView)
-        selected = results_list.highlighted_child if results_list.has_focus else None
-        await results_list.clear()
+        results_list = self.query_one("#search-results-list", LazyListView)
         if len(query) < 2:
+            await results_list.show([])
             return
         items = []
         plugins = search_catalog(self.app.plugin_catalog, query)
@@ -72,15 +71,7 @@ class SearchScreen(ModalScreen):
             items.append(RepoListItem(repo))
         if self.status or not items:
             items.append(ListItem(Label(self.status or "No results found.")))
-        await results_list.extend(items)
-
-        # Late results must not move the highlight to another item
-        if selected:
-            for index, item in enumerate(items):
-                if any(getattr(selected, a, None) and getattr(item, a, {}).get(k) == getattr(selected, a)[k]
-                       for a, k in (("plugin", "name"), ("repo", "full_name"))):
-                    results_list.index = index
-                    break
+        await results_list.show(items)
 
     async def on_input_changed(self, event: Input.Changed) -> None:
         query = event.value.strip()

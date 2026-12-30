@@ -1,7 +1,7 @@
 from textual.app import ComposeResult
 from textual.containers import Vertical, ScrollableContainer, Horizontal
-from textual.widgets import Static, ListView, ListItem, Label
-from app.widgets import RepoListItem
+from textual.widgets import Static, ListItem, Label
+from app.widgets import LazyListView, RepoListItem
 from app.cache import get_repositories
 
 class BrowseView(ScrollableContainer):
@@ -15,12 +15,11 @@ class BrowseView(ScrollableContainer):
     def compose(self) -> ComposeResult:
         yield Label(f"BROWSE: {self.use_case}", id="browse-title", classes="view-title")
         yield Label("Press [F] to cycle filters: All Types", id="filter-indicator", classes="filter-badge")
-        yield ListView(id="browse-list")
+        yield LazyListView(id="browse-list")
 
     def update_use_case(self, new_use_case: str) -> None:
         self.use_case = new_use_case
         self.query_one("#browse-title", Label).update(f"BROWSE: {self.use_case}")
-        self.refresh_list()
 
     def cycle_impl_filter(self) -> None:
         from app.classifier import IMPL_TYPES
@@ -37,17 +36,8 @@ class BrowseView(ScrollableContainer):
         self.query_one("#filter-indicator", Label).update(f"Press [F] to cycle filters: {filter_text}")
         self.refresh_list()
 
-    def on_mount(self) -> None:
-        self.refresh_list()
-
     def refresh_list(self) -> None:
         filtered_repos = get_repositories(use_case=self.use_case, impl_type=self.impl_filter)
-        browse_list = self.query_one("#browse-list", ListView)
-        browse_list.clear()
-
-        if not filtered_repos:
-            browse_list.append(ListItem(Label(f"No repositories found matching '{self.use_case}' / filter '{self.impl_filter or 'All'}'")))
-            return
-
-        for r in filtered_repos:
-            browse_list.append(RepoListItem(r))
+        rows = [RepoListItem(r) for r in filtered_repos] or [
+            ListItem(Label(f"No repositories found matching '{self.use_case}' / filter '{self.impl_filter or 'All'}'"))]
+        self.call_next(self.query_one("#browse-list", LazyListView).show, rows)

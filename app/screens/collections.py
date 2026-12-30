@@ -1,7 +1,7 @@
 from textual.app import ComposeResult
 from textual.containers import Vertical, ScrollableContainer
-from textual.widgets import Static, ListView, ListItem, Label
-from app.widgets import RepoListItem
+from textual.widgets import Static, ListItem, Label
+from app.widgets import LazyListView, RepoListItem
 from app.cache import get_repositories
 
 COLLECTIONS_META = {
@@ -24,21 +24,14 @@ class CollectionsView(ScrollableContainer):
 
     def compose(self) -> ComposeResult:
         yield Label(f"COLLECTION: {self.collection_name}", id="collection-title", classes="view-title")
-        yield ListView(id="collection-list")
+        yield LazyListView(id="collection-list")
 
     def update_collection(self, new_collection: str) -> None:
         self.collection_name = new_collection
         self.query_one("#collection-title", Label).update(f"COLLECTION: {self.collection_name}")
-        self.refresh_list()
-
-    def on_mount(self) -> None:
-        self.refresh_list()
 
     def refresh_list(self) -> None:
         repos = get_repositories()
-        collection_list = self.query_one("#collection-list", ListView)
-        collection_list.clear()
-
         keywords = COLLECTIONS_META.get(self.collection_name, [])
         filtered_repos = []
 
@@ -64,9 +57,6 @@ class CollectionsView(ScrollableContainer):
             if match:
                 filtered_repos.append(r)
 
-        if not filtered_repos:
-            collection_list.append(ListItem(Label(f"No repositories matched the criteria for '{self.collection_name}'.")))
-            return
-
-        for r in filtered_repos:
-            collection_list.append(RepoListItem(r))
+        rows = [RepoListItem(r) for r in filtered_repos] or [
+            ListItem(Label(f"No repositories matched the criteria for '{self.collection_name}'."))]
+        self.call_next(self.query_one("#collection-list", LazyListView).show, rows)
