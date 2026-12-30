@@ -37,7 +37,18 @@ class InstalledView(Vertical):
         inst_list = self.query_one("#installed-list", ListView)
         inst_list.clear()
 
-        if not installed:
+        for plugin in self.app.claude_plugins:
+            state, color = ("enabled", "#9ece6a") if plugin["enabled"] else ("disabled", "#e0af68")
+            item = ListItem(Static(
+                f"[bold #9ece6a]\\[Plugin] {escape(plugin['id'])}[/]  [dim]|[/]  "
+                f"[bold #e0af68]v{escape(plugin['version'])}[/]  [dim]|[/]  [bold {color}]{state}[/]\n"
+                f"   [dim #565f89]Claude Code  •  {escape(plugin['scope'])} scope  •  "
+                f"installed {(plugin.get('installedAt') or 'unknown')[:10]}[/]"
+            ))
+            item.plugin = plugin
+            inst_list.append(item)
+
+        if not installed and not self.app.claude_plugins:
             inst_list.append(ListItem(Label("No packages installed yet. Select a repo and press Enter to install.")))
             return
 
@@ -264,6 +275,7 @@ class OpenHubApp(App):
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
+        self.claude_plugins: list[dict] = []
         # Child views query the database while mounting, which happens before on_mount below,
         # so the schema must exist (and be migrated) first
         init_db()
@@ -464,6 +476,33 @@ class OpenHubApp(App):
         self.refresh_active_views()
         if view_name == "installed":
             asyncio.create_task(self.check_skill_updates())
+            asyncio.create_task(self.load_claude_plugins())
+
+    async def load_claude_plugins(self) -> None:
+        """Reloads the installed Claude Code plugins and redraws the view if they changed."""
+        from app.claude_plugins import list_plugins
+        try:
+            plugins = await list_plugins()
+        except Exception as e:
+            logger.warning(f"Could not list Claude Code plugins: {e}")
+            self.notify("Claude Code couldn't list its plugins. Try 'claude plugin list' in a terminal.",
+                        title="Plugins Not Loaded", severity="warning", markup=False)
+            return
+        if plugins != self.claude_plugins:
+            self.claude_plugins = plugins
+            self.refresh_active_views()
+
+    def manage_claude_plugin(self, plugin: dict) -> None:
+        from app.claude_plugins import manage_plugin
+        from app.screens import PluginManageScreen
+        from app.screens.details import ProgressScreen
+
+        def handle_action(action: str | None) -> None:
+            if action:
+                self.push_screen(ProgressScreen(f"{action.title()} {plugin['id']}", lambda: manage_plugin(plugin, action)),
+                                 callback=lambda _: asyncio.create_task(self.load_claude_plugins()))
+
+        self.push_screen(PluginManageScreen(plugin), handle_action)
 
     async def check_skill_updates(self) -> None:
         """Background check of installed skills against their GitHub source (cached for a few hours)."""
@@ -530,6 +569,8 @@ class OpenHubApp(App):
             if hasattr(selected_item, "repo"):
                 fullname = selected_item.repo["full_name"]
                 self.push_screen(RepoDetailsScreen(fullname))
+            elif hasattr(selected_item, "plugin"):
+                self.manage_claude_plugin(selected_item.plugin)
             elif hasattr(selected_item, "package_slug"):
                 self.push_screen(RepoDetailsScreen(selected_item.package_slug))
 
