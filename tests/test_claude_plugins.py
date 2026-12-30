@@ -117,13 +117,14 @@ class TestClaudePlugins(FakeClaudeCase):
 class TestPluginScreens(FakeClaudeCase):
     """Drives the real app with the fake CLI."""
 
-    def run_app(self, steps):
+    def run_app(self, steps, newer_version=None):
         async def nothing(*args):
             return []
 
         async def go():
             with mock.patch.object(GitHubProvider, "fetch_trending", nothing), \
-                 mock.patch.object(GitHubProvider, "fetch_readme", lambda *a: asyncio.sleep(0, "")):
+                 mock.patch.object(GitHubProvider, "fetch_readme", lambda *a: asyncio.sleep(0, "")), \
+                 mock.patch("app.main.newer_openhub_version", lambda: asyncio.sleep(0, newer_version)):
                 app = OpenHubApp()
                 async with app.run_test(size=(140, 45)) as pilot:
                     await steps(app, pilot)
@@ -153,6 +154,11 @@ class TestPluginScreens(FakeClaudeCase):
             await pilot.press("x")
             await self.wait_for(pilot, lambda: any("uninstall" in c[0] for c in calls()))
         self.run_app(steps)
+
+    def test_new_openhub_version_is_announced(self):
+        async def steps(app, pilot):
+            await self.wait_for(pilot, lambda: any("OpenHub 9.9.9" in n.message for n in app._notifications))
+        self.run_app(steps, newer_version="9.9.9")
 
     def test_details_screen_installs_plugin_repo(self):
         repo = {"id": 1, "name": "repo", "owner": "acme", "full_name": "acme/repo", "description": "",

@@ -13,7 +13,7 @@ from app.cache import (
     init_db, get_repositories, get_installed_packages, save_repositories, 
     update_repository_quality_score, get_connection
 )
-from app.client import GitHubProvider
+from app.client import GitHubProvider, newer_openhub_version
 from app.widgets import RepoListItem
 from app.classifier import classify_repository, calculate_quality_score
 from app.screens import HomeView, BrowseView, CollectionsView, SearchScreen, RepoDetailsScreen, HistoryView
@@ -346,9 +346,16 @@ class OpenHubApp(App):
         asyncio.create_task(self.fetch_registry_async())
         # Background: quality scorer
         asyncio.create_task(self.run_quality_scorer_worker())
+        asyncio.create_task(self.notify_if_outdated())
         
         # Check for newly detected unsynced AI environments (e.g. Claude Code)
         self.call_after_refresh(self.check_env_sync)
+
+    async def notify_if_outdated(self) -> None:
+        latest = await newer_openhub_version()
+        if latest:
+            self.notify(f"OpenHub {latest} is available. Quit and run: pipx upgrade openhub-tui",
+                        title="Update Available", timeout=15, markup=False)
 
     def check_env_sync(self) -> None:
         """Prompts user to sync skills if a new AI coding environment (like Claude Code) is detected."""
