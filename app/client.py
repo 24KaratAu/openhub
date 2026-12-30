@@ -732,6 +732,21 @@ class GitHubProvider(Provider):
             return []
         return parse_marketplace(response.text) if response.status_code == 200 else None
 
+    async def fetch_skills(self, full_name: str) -> List[Dict[str, Any]] | None:
+        """Returns the skills a repository offers ([] if none), or None if GitHub couldn't be reached."""
+        from app.local_skills import skill_folders
+        self.rate_limited = False
+        try:
+            response = await self.client.get(f"https://api.github.com/repos/{full_name}/git/trees/HEAD",
+                                             params={"recursive": "1"})
+            if response.status_code == 200:
+                return skill_folders([t["path"] for t in response.json()["tree"]], full_name.split("/")[1])
+            self.rate_limited = response.status_code in (403, 429)
+            logger.warning(f"Skill lookup for {full_name} returned HTTP {response.status_code}")
+        except Exception as e:
+            logger.warning(f"Skill lookup for {full_name} failed: {e}")
+        return None
+
     async def search(self, query: str) -> List[Dict[str, Any]]:
         """Performs remote search on GitHub using httpx params dict for correct encoding."""
         items = await self._github_search(f"{query} in:name,description", per_page=30)
