@@ -279,6 +279,33 @@ class TestInstaller(LocalSkillsTestBase):
         self.assertIsNone(cache.get_installed_package("acme/demo-skill"))
 
 
+class TestOpenHubUpdateCheck(unittest.TestCase):
+    def check(self, handler, installed="0.2.9"):
+        from app.client import newer_openhub_version
+        with patch_httpx(handler), mock.patch("importlib.metadata.version", return_value=installed), \
+             mock.patch.dict(os.environ, {"GITHUB_TOKEN": "secret"}):
+            return run(newer_openhub_version())
+
+    def test_reports_only_newer_versions_and_never_sends_the_github_token(self):
+        def pypi(latest):
+            def handler(request):
+                self.assertNotIn("authorization", request.headers)
+                return httpx.Response(200, json={"info": {"version": latest}})
+            return handler
+
+        self.assertEqual(self.check(pypi("0.2.10")), "0.2.10")
+        self.assertIsNone(self.check(pypi("0.2.9")))
+        self.assertIsNone(self.check(pypi("0.2.8")))
+
+    def test_stays_quiet_when_pypi_is_unavailable(self):
+        def offline(request):
+            raise httpx.ConnectError("offline")
+
+        self.assertIsNone(self.check(offline))
+        self.assertIsNone(self.check(lambda r: httpx.Response(503)))
+        self.assertIsNone(self.check(lambda r: httpx.Response(200, text="not json")))
+
+
 if __name__ == "__main__":
     try:
         unittest.main()

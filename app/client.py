@@ -568,6 +568,21 @@ def github_headers() -> Dict[str, str]:
     return headers
 
 
+async def newer_openhub_version() -> str | None:
+    """Returns the latest OpenHub version on PyPI if it is newer than the running one, else None."""
+    from importlib.metadata import version
+    from app.local_skills import is_newer
+    try:
+        # Not the GitHub client: its headers can carry the user's GitHub token
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.get("https://pypi.org/pypi/openhub-tui/json")
+        latest = response.raise_for_status().json()["info"]["version"]
+        return latest if is_newer(latest, version("openhub-tui")) else None
+    except Exception as e:
+        logger.info(f"Could not check for a newer OpenHub: {e}")
+        return None
+
+
 class GitHubProvider(Provider):
     def __init__(self):
         self.client = httpx.AsyncClient(headers=github_headers(), timeout=12.0)
