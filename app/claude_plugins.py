@@ -21,15 +21,52 @@ async def _start(args: list[str], cwd: str | None = None, stderr=asyncio.subproc
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=stderr)
 
 
+async def _list_json(*flags: str):
+    process = await _start(["list", "--json", *flags], stderr=asyncio.subprocess.PIPE)
+    out, err = await process.communicate()
+    if process.returncode != 0:
+        raise RuntimeError(err.decode(errors="replace").strip() or f"exit code {process.returncode}")
+    return json.loads(out)
+
+
 async def list_plugins() -> list[dict]:
     """Returns installed plugins, without the ones built into Claude Code. Raises if the CLI fails."""
     if not shutil.which("claude"):
         return []
-    process = await _start(["list", "--json"], stderr=asyncio.subprocess.PIPE)
-    out, err = await process.communicate()
-    if process.returncode != 0:
-        raise RuntimeError(err.decode(errors="replace").strip() or f"exit code {process.returncode}")
-    return [p for p in json.loads(out) if not p["id"].endswith("@builtin")]
+    return [p for p in await _list_json() if not p["id"].endswith("@builtin")]
+
+
+async def plugin_catalog() -> list[dict]:
+    """Returns the plugins of every marketplace Claude Code knows, most installed first, each with a
+    lowercase "text" to search. Installed ones have "installed" set. Raises if the CLI fails."""
+    if not shutil.which("claude"):
+        return []
+    data = await _list_json("--available")
+    installed = {p["id"].rsplit("@", 1)[0]: p for p in data["installed"] if not p["id"].endswith("@builtin")}
+    catalog = {("", name): {"name": name, "id": p["id"], "description": "", "installed": p, "text": p["id"].lower()}
+               for name, p in installed.items()}
+    for p in sorted(data["available"], key=lambda p: -(p.get("installCount") or 0)):
+        name, description = p["name"], p.get("description") or ""
+        # Two plugins of one name would share their command names, so the installed one is enough
+        if name in installed or not PLUGIN_NAME_RE.fullmatch(name):
+            continue
+        # Marketplaces list each other's plugins: keep the most installed copy, findable by either marketplace
+        entry = catalog.setdefault((name, description), {
+            "name": name, "id": p["pluginId"], "description": description, "installed": None,
+            "url": p["source"].get("url") if isinstance(p.get("source"), dict) else None,
+            "text": f"{name} {description}".lower()})
+        entry["text"] += " " + p["marketplaceName"].lower()
+    return list(catalog.values())
+
+
+def search_catalog(catalog: list[dict], query: str) -> list[dict]:
+    """Returns the plugins matching every word of query, name matches first."""
+    words = query.lower().replace("-", " ").split()
+
+    def name_rank(plugin: dict) -> int:
+        name = plugin["name"].lower().replace("-", " ")
+        return 0 if name == " ".join(words) else 1 if all(w in name for w in words) else 2
+    return sorted((p for p in catalog if words and all(w in p["text"] for w in words)), key=name_rank)
 
 
 def parse_marketplace(text: str) -> list[dict]:
@@ -63,6 +100,11 @@ async def run_steps(slug: str, action: str, steps: list[list[str]], cwd: str | N
             return
     log_history(slug, action, command)
     yield "[SUCCESS] Done. Restart Claude Code to apply the change."
+
+
+def install_known_plugin(plugin_id: str):
+    """Installs a plugin@marketplace from a marketplace Claude Code already has."""
+    return run_steps(plugin_id, "installed", [["install", plugin_id]])
 
 
 def install_plugin(name: str, repo_slug: str):
