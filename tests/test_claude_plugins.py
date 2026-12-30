@@ -19,6 +19,7 @@ from app import cache, claude_plugins
 from app.client import GitHubProvider
 from app.main import OpenHubApp
 from app.screens import PickInstallScreen, PluginManageScreen, RepoDetailsScreen, SearchScreen
+from app.widgets import LazyListView
 
 CALLS = os.path.join(SANDBOX, "calls.jsonl")
 DEMO = {"id": "demo@acme", "version": "1.0.0", "scope": "user", "enabled": True, "installedAt": "2026-12-30T00:00:00Z"}
@@ -235,6 +236,60 @@ class TestPluginScreens(FakeClaudeCase):
                     await pilot.pause(0.5)
                     self.assertIsInstance(app.screen, RepoDetailsScreen)
         self.run_app(steps)
+
+    def save_mcp_repos(self, count, **fields):
+        conn = cache.get_connection()
+        conn.execute("DELETE FROM repositories")
+        conn.commit()
+        conn.close()
+        cache.save_repositories([{**GitHubProvider()._map_repo({
+            "id": i, "full_name": f"acme/mcp-{i}", "name": f"mcp-{i}", "owner": {"login": "acme"}, "html_url": "x",
+            "stargazers_count": count - i, "updated_at": "2026-01-01"}), **fields} for i in range(count)])
+
+    def test_long_list_is_drawn_once_in_pages_and_keeps_your_place(self):
+        self.save_mcp_repos(70, quality_score=50)
+        draws = []
+        show = LazyListView.show
+
+        def counted(self, rows):
+            draws.append(len(rows))
+            return show(self, rows)
+
+        async def steps(app, pilot):
+            sidebar, results = app.query_one("#sidebar-list", ListView), app.query_one("#collection-list", LazyListView)
+            sidebar.focus()
+            sidebar.index = [row.id for row in sidebar.children].index("coll-mcp")
+            await pilot.press("enter")
+            await self.wait_for(pilot, lambda: results.children and results.children[0].size.height)
+            self.assertEqual((draws, len(results.children)), ([70], LazyListView.PAGE))
+
+            results.focus()
+            for _ in range(69):
+                results.action_cursor_down()
+                await pilot.pause()
+            self.assertEqual(results.highlighted_child.repo["full_name"], "acme/mcp-68")
+            app.refresh_active_views()
+            await self.wait_for(pilot, lambda: len(draws) == 2 and results.highlighted_child)
+            self.assertEqual(results.highlighted_child.repo["full_name"], "acme/mcp-68")
+        with mock.patch.object(LazyListView, "show", counted):
+            self.run_app(steps)
+
+    def test_scoring_redraws_once_when_it_is_done(self):
+        self.save_mcp_repos(7)
+        redraws = []
+
+        def unscored():
+            return sum(repo["quality_score"] is None for repo in cache.get_repositories())
+
+        async def steps(app, pilot):
+            redraws.clear()  # start-up draws once itself
+            await self.wait_for(pilot, lambda: redraws)
+            await pilot.pause(0.3)
+            self.assertEqual(redraws, [0])
+        fast = mock.Mock(wraps=asyncio, sleep=lambda seconds: asyncio.sleep(seconds / 20))
+        with mock.patch("app.main.asyncio", fast), \
+             mock.patch.object(OpenHubApp, "refresh_active_views", lambda app: redraws.append(unscored())):
+            self.run_app(steps)
 
     def test_new_openhub_version_is_announced(self):
         async def steps(app, pilot):
