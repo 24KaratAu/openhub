@@ -154,7 +154,7 @@ class OpenHubApp(App):
         padding: 1 2;
     }
 
-    ListItem:focus {
+    ListView:focus > ListItem.-highlight {
         background: #2f334d;
         border: solid #7aa2f7;
         color: #c0caf5;
