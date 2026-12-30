@@ -117,7 +117,9 @@ OpenCode automatically discovers and loads exported skills upon startup.
 On every visit to the Installed view, OpenHub scans the project and global skill directories (`.claude/skills`, `.agents/skills`, `.opencode/skills`, `~/.config/opencode/skills`) and reads each `SKILL.md` frontmatter:
 
 - **`version`**: the installed version. When a skill is installed in several places, the oldest copy's version is shown so an outdated copy is never hidden.
-- **`repository` / `homepage`**: the GitHub `owner/repo` the skill came from. Skills without one are listed but can't be checked for updates.
+- **`repository` / `homepage`**: the GitHub `owner/repo` the skill came from. Skills without one are listed but can't be updated. Skills installed by OpenHub get this field added if it is missing.
+
+Skills without a `version` aren't checked for updates; pressing `U` fetches the latest copy from the default branch.
 
 Folders that are not skills (`synced`, `marketplaces`, `*.bak-*` backups, hidden folders) are skipped.
 

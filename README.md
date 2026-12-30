@@ -59,7 +59,7 @@ openhub
 3. **Curated Collections**: Browse curated workflows such as "AI Engineer Starter Pack", "Claude Desktop Servers", "Cursor Editor Skills", or "Python Toolkit".
 4. **Scannable Metadata Cards**: Repository items render with visual quality ratings (`★★★★★`), language tags, and difficulty levels.
 5. **Instant Boot & Background Sync**: Boots instantly (< 100ms) from local SQLite cache while fresh GitHub data syncs silently in background threads.
-6. **Universal Skill Export**: Press `E` to export 1-click `SKILL.md` prompt instructions directly to `./.agents/skills/` and `./.opencode/skills/`.
+6. **Skill Install**: Press `Enter` on a repo to install any skill it contains, with all its files, to `~/.claude/skills/` and `~/.agents/skills/`. If the repo has no skill, press `E` to export its README as `SKILL.md` prompt instructions directly to `./.agents/skills/` and `./.opencode/skills/`.
 7. **Activity History Log**: Logs all actions (Installed, Updated, Exported, Failed, Removed) to a persistent local SQLite database.
 8. **Installed Skill Updates**: The Installed view reads each skill's `SKILL.md` (`version`, `repository`) and shows whether a newer release exists on GitHub. Press `U` on a skill's details page to update every installed copy; the previous version is backed up to `~/.cache/opencode-hub/backups/` and restored automatically if the update fails.
 9. **Claude Code Plugins**: Install plugins from any GitHub repo with a `.claude-plugin/marketplace.json`, then update, enable, disable or uninstall them from the Installed view. OpenHub runs the `claude plugin` commands for you, so Claude Code must be installed.
@@ -98,7 +98,7 @@ Read the full technical documentation in [HOW_IT_WORKS.md](https://github.com/24
 | **`L`** | View Operation History logs |
 | **`R`** | Refresh cache and sync repositories |
 | **`F`** | Cycle implementation type filters (in Browse mode) |
-| **`Enter`** | Show Details / Install selected repository |
+| **`Enter`** | Show details / Install a skill or plugin from the repository |
 | **`Esc`** | Exit details / Cancel modal / Close Search |
 | **`Q`** | Quit application |
 
