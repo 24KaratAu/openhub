@@ -216,6 +216,8 @@ class RepoDetailsScreen(Screen):
         ("u", "update_skill", "Update"),
         ("e", "export_skill", "Export Skill")
     ]
+    # The default, the first button, is Update: when it is hidden it still swallows Enter
+    AUTO_FOCUS = "#readme-container"
 
     def __init__(self, repo_fullname: str) -> None:
         super().__init__()
