@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 
 # Ensure project root is in python path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -32,7 +33,7 @@ class TestOpenCodeHubCore(unittest.TestCase):
             "stars": 10000,
             "forks": 1200,
             "license": "MIT",
-            "pushed_at": "2026-07-20T12:00:00Z"
+            "pushed_at": (datetime.now(timezone.utc) - timedelta(days=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
         }
         res = calculate_quality_score(test_repo, "# Browser Use\nWeb browser automation agent framework")
         self.assertIn("score", res)

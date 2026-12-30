@@ -32,13 +32,13 @@ OpenHub exports tools using the **Universal Open Agent Skills Standard** (`SKILL
 
 ### Install via pipx (Recommended)
 ```bash
-pipx install git+https://github.com/24KaratAu/openhub.git
+pipx install openhub-tui
 openhub
 ```
 
 ### Install via pip
 ```bash
-pip install git+https://github.com/24KaratAu/openhub.git
+pip install openhub-tui
 openhub
 ```
 
@@ -77,7 +77,7 @@ export GITHUB_TOKEN=<your-token>   # GH_TOKEN also works
 
 OpenHub relies on deterministic algorithms rather than subjective metrics to score quality, classify difficulty levels, and curate sections.
 
-Read the full technical documentation in [HOW_IT_WORKS.md](HOW_IT_WORKS.md).
+Read the full technical documentation in [HOW_IT_WORKS.md](https://github.com/24KaratAu/openhub/blob/main/HOW_IT_WORKS.md).
 
 ---
 
