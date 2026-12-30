@@ -68,7 +68,7 @@ class InstalledView(Vertical):
                 icon = "[CLI]"
 
             text = (
-                f"[bold #9ece6a]{icon} {escape(slug)}[/]  [dim]|[/]  [bold #e0af68]v{escape(version)}[/]  "
+                f"[bold #9ece6a]\\{icon} {escape(slug)}[/]  [dim]|[/]  [bold #e0af68]v{escape(version)}[/]  "
                 f"[dim]|[/]  [bold {status_color}]{escape(status_label)}[/]\n"
                 f"   [dim #565f89]{escape(inst.get('repo_slug') or 'no source repo')}  •  {escape(location)}  •  "
                 f"installed {date_inst}[/]"
