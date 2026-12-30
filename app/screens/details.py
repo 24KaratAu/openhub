@@ -226,6 +226,7 @@ class RepoDetailsScreen(Screen):
         self.installed = None
         self._update_check_started = False
         self._repo_fetch_failed = False
+        self.claude_plugins = None  # plugins this repo offers; None until looked up
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -263,6 +264,8 @@ class RepoDetailsScreen(Screen):
             return
 
         self.render_repo_meta()
+        if self.claude_plugins is None and not self.installed:
+            asyncio.create_task(self.load_claude_plugins())
 
         # Load Readme markdown
         readme_content = self.repo.get("readme_preview")
@@ -275,6 +278,11 @@ class RepoDetailsScreen(Screen):
         if can_update and not self._update_check_started:
             self._update_check_started = True
             asyncio.create_task(self.ensure_update_checked())
+
+    async def load_claude_plugins(self) -> None:
+        self.claude_plugins = await self.app.provider.fetch_claude_plugins(self.repo["full_name"])
+        if self.claude_plugins:
+            self.render_repo_meta()
 
     def render_repo_meta(self) -> None:
         # Prepare meta summary
@@ -301,6 +309,8 @@ class RepoDetailsScreen(Screen):
         impl_type = self.repo.get("impl_type") or "Skills"
         if self.installed:
             action_hint = self.installed_summary()
+        elif self.claude_plugins:
+            action_hint = "[bold #9ece6a]Claude Code plugin: Press Enter to Install[/]"
         elif "skill" in impl_type.lower():
             action_hint = "[bold #9ece6a]Recommended: Press E to Export Skill (no download needed)[/]"
         else:
@@ -426,9 +436,20 @@ class RepoDetailsScreen(Screen):
             self.notify(f"Already installed as '{self.installed['package_slug']}'. Press U to update.",
                         title="Already Installed")
             return
-        if not self.repo:
+        if self.repo:
+            asyncio.create_task(self._install_flow())
+
+    async def _install_flow(self) -> None:
+        if self.claude_plugins is None:
+            await self.load_claude_plugins()
+        if self.claude_plugins is None:
+            self.notify("Couldn't reach GitHub to check how this installs. Try again.",
+                        title="Install", severity="error")
             return
-        
+        if self.claude_plugins:
+            self._install_claude_plugin()
+            return
+
         # First push the confirmation dialog screen
         def handle_confirmation(confirmed: bool) -> None:
             if confirmed:
@@ -439,6 +460,18 @@ class RepoDetailsScreen(Screen):
                                      callback=lambda _: self.after_change())
         
         self.app.push_screen(InstallConfirmScreen(self.repo), callback=handle_confirmation)
+
+    def _install_claude_plugin(self) -> None:
+        from app.claude_plugins import install_plugin
+        from app.screens.plugins import PluginInstallScreen
+        slug = self.repo["full_name"]
+
+        def handle_choice(name: str | None) -> None:
+            if name:
+                self.app.push_screen(ProgressScreen(f"Installing {name}...", lambda: install_plugin(name, slug)),
+                                     callback=lambda _: asyncio.create_task(self.app.load_claude_plugins()))
+
+        self.app.push_screen(PluginInstallScreen(slug, self.claude_plugins), callback=handle_choice)
 
     def action_export_skill(self) -> None:
         if self.installed:
